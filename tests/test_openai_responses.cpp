@@ -211,6 +211,32 @@ int test_budgets_and_nonsemantic_hints() {
     return failures;
 }
 
+int test_image_detail() {
+    int failures     = 0;
+    const char* url  = "data:image/png;base64,AA==";
+    const Json image = {{"type", "input_image"}, {"image_url", url}};
+    Json body        = {
+        {"model", "m"},
+        {"input", Json::array({Json{{"role", "user"}, {"content", Json::array({image})}}})}};
+    for (const char* detail : {"auto", "low", "high", "original"}) {
+        body["input"][0]["content"][0]["detail"] = detail;
+        const auto parsed = parse_openai_responses_create_request(body, limits());
+        const auto& part  = parsed.prompt.input_turns[0].content[0];
+        failures += check(part.kind == ContentKind::Image && part.source.value == url &&
+                              parsed.prompt.input_items[0]["content"][0]["detail"] == "auto",
+                          "input_image detail normalizes to auto");
+    }
+    for (const Json& invalid : {Json("High"), Json("other"), Json(false), Json(nullptr)}) {
+        body["input"][0]["content"][0]["detail"] = invalid;
+        const ApiError error =
+            api_error([&] { (void)parse_openai_responses_create_request(body, limits()); });
+        failures += check(error.status == 400 && error.param == "input" &&
+                              (!invalid.is_string() || error.code == "image_detail_not_supported"),
+                          "invalid input_image detail rejected");
+    }
+    return failures;
+}
+
 int test_typed_items_and_cache_markers() {
     const Json body = {
         {"model", "m"},
@@ -235,7 +261,7 @@ int test_typed_items_and_cache_markers() {
                                       {"prompt_cache_breakpoint", Json{{"mode", "explicit"}}}},
                                  Json{{"type", "input_image"},
                                       {"image_url", "data:image/png;base64,AA=="},
-                                      {"detail", "auto"}}})}},
+                                      {"detail", "original"}}})}},
               Json{{"id", "msg_refusal"},
                    {"type", "message"},
                    {"role", "assistant"},
@@ -1199,6 +1225,7 @@ int main() {
     failures += test_constrained_decoding();
     failures += test_basic_request_and_resolution();
     failures += test_budgets_and_nonsemantic_hints();
+    failures += test_image_detail();
     failures += test_typed_items_and_cache_markers();
     failures += test_prompt_cache_policy_after_history_resolution();
     failures += test_contiguous_assistant_items();

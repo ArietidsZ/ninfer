@@ -569,9 +569,23 @@ int test_messages_and_media() {
                           media.messages[0].content[1].kind == ContentKind::Video,
                       "image and video compatibility inputs normalize to Engine media");
 
-    body["messages"][0]["content"][0]["image_url"]["detail"] = "high";
-    failures += check(api_error([&] { (void)parse(body); }).code == "image_detail_not_supported",
-                      "explicit image preprocessing detail rejected");
+    const auto& automatic = media.messages[0].content[0];
+    auto& detail          = body["messages"][0]["content"][0]["image_url"]["detail"];
+    for (const char* hint : {"low", "high", "original"}) {
+        detail            = hint;
+        const auto parsed = parse(body);
+        const auto& image = parsed.generation.messages[0].content[0];
+        failures += check(image.source.value == automatic.source.value &&
+                              image.image_resize_policy == automatic.image_resize_policy,
+                          "image_url detail uses the same preprocessing as auto");
+    }
+    for (const Json& invalid : {Json("HIGH"), Json("other"), Json(1), Json(nullptr)}) {
+        detail               = invalid;
+        const ApiError error = api_error([&] { (void)parse(body); });
+        failures += check(error.status == 400 && error.param == "messages" &&
+                              (!invalid.is_string() || error.code == "image_detail_not_supported"),
+                          "invalid image_url detail rejected");
+    }
 
     auto content_rejected = [&](const char* role, const char* type) {
         Json invalid                   = base_request();
@@ -599,7 +613,7 @@ int test_messages_and_media() {
                Json::array({Json{{"type", "text"}, {"text", "captured"}},
                             Json{{"type", "image_url"},
                                  {"image_url", Json{{"url", "https://example.test/capture.png"},
-                                                    {"detail", "auto"}}}}})}}});
+                                                    {"detail", "high"}}}}})}}});
     const GenerationRequest tool_image = parse(body).generation;
     failures += check(tool_image.messages.back().role == ninfer::ChatRole::Tool &&
                           tool_image.messages.back().tool_call_id == "call_capture" &&

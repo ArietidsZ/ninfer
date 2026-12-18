@@ -36,6 +36,7 @@ std::string make_error_body(const ApiError& error);
 std::int64_t unix_time_now();
 
 void validate_openai_model(std::string_view requested, std::string_view available);
+void validate_openai_image_detail(const RequestJson& image, const char* param);
 
 std::string new_openai_chat_completion_id();
 std::string new_openai_chat_tool_call_id();

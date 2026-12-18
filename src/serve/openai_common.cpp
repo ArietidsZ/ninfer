@@ -225,6 +225,17 @@ void validate_openai_model(std::string_view requested, std::string_view availabl
     throw ApiException(std::move(error));
 }
 
+void validate_openai_image_detail(const RequestJson& image, const char* param) {
+    if (!image.contains("detail")) { return; }
+    const auto& detail = image.at("detail");
+    if (!detail.is_string()) { bad_request("image detail must be a string", param); }
+    // The fixed Vision frontend processes all supported detail hints as auto.
+    if (detail != "auto" && detail != "low" && detail != "high" && detail != "original") {
+        bad_request("image detail must be 'auto', 'low', 'high', or 'original'", param,
+                    "image_detail_not_supported");
+    }
+}
+
 std::string new_openai_chat_completion_id() { return chat_identifier("chatcmpl-"); }
 
 std::string new_openai_chat_tool_call_id() { return chat_identifier("call_"); }
