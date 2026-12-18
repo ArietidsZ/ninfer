@@ -226,7 +226,7 @@ void validate_openai_model(std::string_view requested, std::string_view availabl
 }
 
 void validate_openai_image_detail(const RequestJson& image, const char* param) {
-    if (!image.contains("detail")) { return; }
+    if (!image.contains("detail") || image.at("detail").is_null()) { return; }
     const auto& detail = image.at("detail");
     if (!detail.is_string()) { bad_request("image detail must be a string", param); }
     // The fixed Vision frontend processes all supported detail hints as auto.

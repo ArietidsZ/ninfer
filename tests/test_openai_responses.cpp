@@ -232,7 +232,7 @@ int test_image_detail() {
     Json body        = {
         {"model", "m"},
         {"input", Json::array({Json{{"role", "user"}, {"content", Json::array({image})}}})}};
-    for (const char* detail : {"auto", "low", "high", "original"}) {
+    for (const Json& detail : {Json(nullptr), Json("auto"), Json("low"), Json("high"), Json("original")}) {
         body["input"][0]["content"][0]["detail"] = detail;
         const auto parsed = parse_openai_responses_create_request(body, limits());
         const auto& part  = parsed.prompt.input_turns[0].content[0];
@@ -240,7 +240,7 @@ int test_image_detail() {
                               parsed.prompt.input_items[0]["content"][0]["detail"] == "auto",
                           "input_image detail normalizes to auto");
     }
-    for (const Json& invalid : {Json("High"), Json("other"), Json(false), Json(nullptr)}) {
+    for (const Json& invalid : {Json("High"), Json("other"), Json(false)}) {
         body["input"][0]["content"][0]["detail"] = invalid;
         const ApiError error =
             api_error([&] { (void)parse_openai_responses_create_request(body, limits()); });

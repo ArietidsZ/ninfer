@@ -586,7 +586,7 @@ int test_messages_and_media() {
 
     const auto& automatic = media.messages[0].content[0];
     auto& detail          = body["messages"][0]["content"][0]["image_url"]["detail"];
-    for (const char* hint : {"low", "high", "original"}) {
+    for (const Json& hint : {Json(nullptr), Json("low"), Json("high"), Json("original")}) {
         detail            = hint;
         const auto parsed = parse(body);
         const auto& image = parsed.generation.messages[0].content[0];
@@ -594,7 +594,7 @@ int test_messages_and_media() {
                               image.image_resize_policy == automatic.image_resize_policy,
                           "image_url detail uses the same preprocessing as auto");
     }
-    for (const Json& invalid : {Json("HIGH"), Json("other"), Json(1), Json(nullptr)}) {
+    for (const Json& invalid : {Json("HIGH"), Json("other"), Json(1)}) {
         detail               = invalid;
         const ApiError error = api_error([&] { (void)parse(body); });
         failures += check(error.status == 400 && error.param == "messages" &&
