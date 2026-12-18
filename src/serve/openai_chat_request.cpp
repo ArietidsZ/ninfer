@@ -55,8 +55,8 @@ std::string require_function_name(const Json& object, const char* param) {
         bad_request("function name must be a string", param);
     }
     std::string name = object.at("name").get<std::string>();
-    if (!valid_tool_name(name, 64)) {
-        bad_request("function name must match [A-Za-z0-9_-]{1,64}", param);
+    if (!valid_tool_name(name, kMaxOpenAIToolNameLength)) {
+        bad_request("function name must match [A-Za-z0-9_-]{1,128}", param);
     }
     return name;
 }
@@ -172,15 +172,8 @@ void validate_standard_output_controls(const Json& body) {
         }
     }
 
-    if (body.contains("store") && !body.at("store").is_null()) {
-        if (!body.at("store").is_boolean()) { bad_request("store must be a boolean", "store"); }
-        if (body.at("store").get<bool>()) {
-            bad_request(
-                "store=true requires a retrievable stored Chat Completion, which NInfer does not "
-                "provide",
-                "store", "store_not_supported");
-        }
-    }
+    // Chat stays stateless even when a client requests storage. Only Responses supports retrieval.
+    (void)optional_bool(body, "store", false);
 }
 
 void validate_compatibility_hints(const Json& body) {
@@ -822,6 +815,7 @@ OpenAIChatRequest parse_chat_completion_request(const Json& body, const RequestL
     validate_compatibility_hints(body);
 
     OpenAIChatRequest output;
+    output.generation.tool_name_max_length = kMaxOpenAIToolNameLength;
     if (!body.contains("model") || !body.at("model").is_string() ||
         body.at("model").get<std::string>().empty()) {
         bad_request("missing required field: model", "model");

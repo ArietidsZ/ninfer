@@ -7,11 +7,15 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace ninfer::serve {
+
+// Allow long MCP names, including the separator in flattened Responses namespaces.
+inline constexpr std::size_t kMaxOpenAIToolNameLength = 128;
 
 enum class OpenAIPromptCacheAutomatic : std::uint8_t {
     Default,

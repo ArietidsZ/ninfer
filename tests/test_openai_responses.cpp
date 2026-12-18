@@ -205,6 +205,20 @@ int test_budgets_and_nonsemantic_hints() {
     failures += check(accepted.max_tool_calls == 0,
                       "typed nonsemantic hints are accepted without changing generation");
 
+    hints["include"] =
+        Json::array({"reasoning.encrypted_content", "message.input_image.image_url"});
+    hints["store"] = false;
+    for (const char* tier : {"default", "priority", "flex"}) {
+        hints["service_tier"] = tier;
+        for (const char* summary : {"auto", "concise", "detailed"}) {
+            hints["reasoning"] = Json{{"effort", "high"}, {"summary", summary}};
+            const auto request = parse_openai_responses_create_request(hints, limits());
+            const auto effort  = request.prompt.generation.reasoning_effort;
+            failures += check(!request.store && effort == RequestedReasoningEffort::High,
+                              "Codex hints preserve storage and reasoning effort");
+        }
+    }
+
     hints["client_metadata"] = nullptr;
     failures += check(parse_openai_responses_create_request(hints, limits()).prompt.model == "m",
                       "null client_metadata is neutral");
@@ -644,6 +658,19 @@ int test_tools_and_effective_subset() {
                               std::vector<std::string>{"clock"},
                       "wire tool list and effective callable subset remain distinct");
 
+    Json direct                = body;
+    const std::string name     = "mcp__" + std::string(123, 'a');
+    direct["tools"][0]["name"] = name;
+    failures += check(
+        parse_openai_responses_create_request(direct, limits()).prompt.generation.tools[0].name ==
+            name,
+        "128-character Responses function name accepted");
+    direct["tools"][0]["name"] = name + "a";
+    failures += check(api_error([&] {
+                          (void)parse_openai_responses_create_request(direct, limits());
+                      }).param == "tools",
+                      "129-character Responses function name rejected");
+
     Json none           = body;
     none["tool_choice"] = "none";
     const OpenAIResponsesCreateRequest disabled =
@@ -853,16 +880,22 @@ int test_namespace_tools() {
                       }) == "tool_type_not_supported",
                       "namespace custom tools remain explicitly unsupported");
 
-    Json oversized           = body;
-    oversized["tool_choice"] = "auto";
-    oversized["tools"] =
-        Json::array({Json{{"type", "namespace"},
-                          {"name", std::string(60, 'n')},
-                          {"tools", Json::array({Json{{"type", "function"}, {"name", "tool"}}})}}});
+    Json boundary = body;
+    const std::string ns(123, 'n');
+    boundary["tools"][0]["name"]                     = ns;
+    boundary["tool_choice"]["tools"][0]["namespace"] = ns;
+    const auto parsed      = parse_openai_responses_create_request(boundary, limits());
+    const auto& generation = parsed.prompt.generation;
+    failures +=
+        check(generation.tools[0].name == ns + "__now" &&
+                  generation.tool_choice.allowed_names == std::vector<std::string>{ns + "__now"} &&
+                  to_request_options(generation, {}, true).output.tool_name_max_length == 128,
+              "128-character flattened identity reaches the Responses output decoder");
+    boundary["tools"][0]["name"] = std::string(124, 'n');
     failures += check(api_code([&] {
-                          (void)parse_openai_responses_create_request(oversized, limits());
+                          (void)parse_openai_responses_create_request(boundary, limits());
                       }) == "invalid_tool_name",
-                      "flattened identities must fit the Engine tool-name contract");
+                      "129-character flattened identity rejected");
     return failures;
 }
 
@@ -882,6 +915,28 @@ int test_explicit_rejections() {
                           (void)parse_openai_responses_create_request(value, limits());
                       }).param == "text.format.name",
                       "malformed output schema is rejected");
+
+    const auto rejected = [&](const char* key, Json field) {
+        Json body = base;
+        body[key] = std::move(field);
+        const auto error =
+            api_error([&] { (void)parse_openai_responses_create_request(body, limits()); });
+        failures += check(error.status == 400 && error.param == key,
+                          std::string("invalid ") + key + " accepted: " + body[key].dump());
+    };
+    rejected("include", "reasoning.encrypted_content");
+    rejected("include", Json::array({"reasoning.encrypted_content", 1}));
+    rejected("include", Json::array({"message.output_text.logprobs"}));
+    rejected("include", Json::array({"unknown.field"}));
+    rejected("reasoning", Json{{"summary", true}});
+    rejected("reasoning", Json{{"summary", "verbose"}});
+    rejected("reasoning", Json{{"generate_summary", Json::object()}});
+    rejected("reasoning", Json{{"context", "all_turns"}});
+    rejected("reasoning", Json{{"mode", "pro"}});
+    rejected("service_tier", 1);
+    rejected("service_tier", "unknown");
+    rejected("store", "false");
+    rejected("top_logprobs", 1);
 
     value               = base;
     value["background"] = true;
@@ -990,12 +1045,14 @@ int test_previous_response_call_graph() {
 }
 
 int test_response_object() {
-    const OpenAIResponsesCreateRequest request =
-        parse_openai_responses_create_request(Json{{"model", "m"},
-                                                   {"input", "hello"},
-                                                   {"reasoning", Json{{"effort", "low"}}},
-                                                   {"store", false}},
-                                              limits());
+    const OpenAIResponsesCreateRequest request = parse_openai_responses_create_request(
+        Json{{"model", "m"},
+             {"input", "hello"},
+             {"reasoning", Json{{"effort", "low"}, {"generate_summary", "auto"}}},
+             {"include", Json::array({"reasoning.encrypted_content"})},
+             {"service_tier", "priority"},
+             {"store", false}},
+        limits());
     OpenAIResponsesRuntimeValues runtime;
     runtime.temperature = 0.6F;
     runtime.top_p       = 0.95F;
@@ -1012,6 +1069,11 @@ int test_response_object() {
                           response.at("output")[0].at("type") == "reasoning" &&
                           response.at("output")[1].at("type") == "message",
                       "reasoning and message are emitted as typed output Items");
+    failures += check(response.at("service_tier") == "default" && response.at("store") == false &&
+                          response.at("reasoning").at("summary").is_null() &&
+                          response.at("output")[0].at("summary").empty() &&
+                          !response.at("output")[0].contains("encrypted_content"),
+                      "local output advertises only the service and reasoning data provided");
     failures +=
         check(response.at("usage").at("input_tokens_details").at("cached_tokens") == 4 &&
                   response.at("usage").at("output_tokens_details").at("reasoning_tokens") == 3 &&

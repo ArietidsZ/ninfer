@@ -140,7 +140,7 @@ int test_standard_field_policy() {
         Json body            = base_request();
         body[key]            = std::move(value);
         const ApiError error = api_error([&] { (void)parse(body); });
-        failures += check(error.param == key && error.code == code,
+        failures += check(error.status == 400 && error.param == key && error.code == code,
                           std::string(key) + " non-neutral value rejected");
     };
 
@@ -152,7 +152,7 @@ int test_standard_field_policy() {
     rejected("web_search_options", Json::object(), "web_search_not_supported");
     rejected("moderation", Json::object(), "moderation_not_supported");
     rejected("verbosity", "high", "verbosity_not_supported");
-    rejected("store", true, "store_not_supported");
+    rejected("store", "true", "");
     rejected("functions", Json::array({Json{{"name", "legacy"}}}), "legacy_tools_not_supported");
 
     Json neutral                      = base_request();
@@ -178,6 +178,9 @@ int test_standard_field_policy() {
     neutral["future_unknown_field"]   = Json{{"value", 1}};
     failures += check(parse(neutral).generation.messages.size() == 1,
                       "neutral controls and advisory hints are accepted");
+    neutral["store"] = true;
+    failures += check(parse(neutral).generation.messages.size() == 1,
+                      "Chat accepts a storage hint without requiring a response store");
 
     Json zero_limit                     = base_request();
     zero_limit["max_completion_tokens"] = 0;
@@ -408,6 +411,18 @@ int test_tools() {
         check(parse(body).generation.constrains_tools(), "auto relaxed required tool choice");
     body.erase("tool_choice");
     body.erase("tool_constraints");
+
+    Json mcp               = base_request();
+    const std::string name = "mcp__server__" + std::string(115, 'a');
+    mcp["tools"]           = Json::array({function_tool(name)});
+    mcp["tool_choice"]     = Json{{"type", "function"}, {"function", Json{{"name", name}}}};
+    const auto long_tool   = parse(mcp);
+    failures += check(long_tool.generation.tools[0].name == name &&
+                          options(long_tool.generation).output.tool_name_max_length == 128,
+                      "128-character MCP names reach the Chat output decoder");
+    mcp["tools"] = Json::array({function_tool(name + "a")});
+    failures += check(api_error([&] { (void)parse(mcp); }).param == "tools",
+                      "129-character Chat tool name rejected");
 
     body["tools"][0]["future_item_field"]                 = "ignored";
     body["tools"][0]["function"]["future_function_field"] = "ignored";

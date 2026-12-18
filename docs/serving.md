@@ -123,8 +123,8 @@ The endpoint supports:
 
 Options whose observable behavior the Engine cannot provide are rejected when they request that
 behavior. This includes nonzero `logit_bias`, requested log probabilities,
-audio/file input or audio output, web search,
-moderation, low/high verbosity, stored Chat Completions, and non-empty legacy `functions`.
+audio/file input or audio output, web search, moderation, low/high verbosity, and non-empty
+legacy `functions`.
 Each capability rejection identifies the affected field and the guarantee NInfer cannot provide.
 
 JSON mode and JSON Schema use the standard protocol fields:
@@ -199,7 +199,11 @@ Semantically neutral fields do not make an otherwise executable request fail. Al
 `logit_bias`, `logprobs:false`, `top_logprobs:0`, `verbosity:"medium"`, empty legacy tool controls,
 text-only `audio` configuration, and `prediction` are accepted without changing Engine execution.
 Metadata, user/safety identifiers, service-tier and prompt-cache hints are likewise advisory.
-Unknown top-level fields are ignored.
+Chat accepts either boolean value for `store` and never saves a retrievable Chat Completion.
+Use Responses for local storage and continuation. Unknown top-level fields are ignored.
+
+Chat and Responses accept function names of up to 128 ASCII letters, digits, underscores, or
+hyphens for long MCP tool names. The limit includes the namespace and `__` separator in Responses.
 
 A string `name` on a `tool` message is accepted as an ignored, output-neutral compatibility
 extension for clients that mirror the function name onto tool results. It does not participate in
@@ -572,6 +576,7 @@ wire response contains typed `output` Items.
 | `metadata` | at most 16 string pairs; keys at most 64 characters and values at most 512 |
 | `client_metadata` | Codex client extension; an object or `null`, accepted as opaque tracing metadata with no generation effect |
 | `reasoning.effort` | `none` requests disabled thinking; other standard effort values pass to the selected template |
+| `reasoning.summary` | Accepts `auto`, `concise`, or `detailed`, including via the deprecated `generate_summary` alias. The server returns raw reasoning with an empty summary. |
 | `chat_template_kwargs` | template parameters as a JSON object; standard options merge with typed fields |
 | `preserve_thinking` | alias for `chat_template_kwargs.preserve_thinking`; conflicting values are rejected |
 | `text.format` | `text` (default), `json_object`, or `json_schema`; see output constraints above |
@@ -581,9 +586,9 @@ wire response contains typed `output` Items.
 | `max_tool_calls` | non-negative integer accepted as a hosted-tool no-op; NInfer does not execute hosted tools |
 | `truncation` | omitted or `disabled`; overlong input fails instead of silently dropping Items |
 | `top_logprobs` | omitted or `0` |
-| `service_tier` | omitted, `auto`, or `default`; the response reports `default` |
+| `service_tier` | Accepts `auto`, `default`, `priority`, or `flex` as hints. The response reports `default`. |
 | `background` | omitted or `false` |
-| `include` | omitted or an empty array |
+| `include` | Optional array of `reasoning.encrypted_content` and `message.input_image.image_url` hints. The server adds no extra fields and does not encrypt reasoning. |
 | `stream_options.include_obfuscation` | optional boolean; accepted as a transport hint, but this local server emits no padding |
 | cache and client hints | `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention`, and explicit breakpoints follow [OpenAI prompt caching](#openai-prompt-caching); `safety_identifier` and `user` are accepted as client hints |
 

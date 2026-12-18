@@ -26,8 +26,8 @@ std::string require_function_name(const Json& object, const char* param) {
         bad_request("function name must be a string", param);
     }
     const std::string name = object.at("name").get<std::string>();
-    if (!valid_tool_name(name, 64)) {
-        bad_request("function name must match [A-Za-z0-9_-]{1,64}", param);
+    if (!valid_tool_name(name, kMaxOpenAIToolNameLength)) {
+        bad_request("function name must match [A-Za-z0-9_-]{1,128}", param);
     }
     return name;
 }
@@ -38,8 +38,8 @@ std::optional<std::string> optional_namespace_name(const Json& object, const cha
         bad_request("function namespace must be a string or null", param);
     }
     const std::string name = object.at("namespace").get<std::string>();
-    if (!valid_tool_name(name, 64)) {
-        bad_request("function namespace must match [A-Za-z0-9_-]{1,64}", param,
+    if (!valid_tool_name(name, kMaxOpenAIToolNameLength)) {
+        bad_request("function namespace must match [A-Za-z0-9_-]{1,128}", param,
                     "invalid_tool_name");
     }
     return name;
@@ -50,8 +50,8 @@ std::string require_namespace_tool_name(const Json& object) {
         bad_request("namespace name must be a string", "tools");
     }
     const std::string name = object.at("name").get<std::string>();
-    if (!valid_tool_name(name, 64)) {
-        bad_request("namespace name must match [A-Za-z0-9_-]{1,64}", "tools", "invalid_tool_name");
+    if (!valid_tool_name(name, kMaxOpenAIToolNameLength)) {
+        bad_request("namespace name must match [A-Za-z0-9_-]{1,128}", "tools", "invalid_tool_name");
     }
     return name;
 }
@@ -68,9 +68,9 @@ std::string lower_function_identity(
     const char* param) {
     const std::string engine_name =
         identity.wire_namespace ? *identity.wire_namespace + "__" + identity.name : identity.name;
-    if (!valid_tool_name(engine_name, 64)) {
+    if (!valid_tool_name(engine_name, kMaxOpenAIToolNameLength)) {
         bad_request("flattened function identity '" + engine_name +
-                        "' exceeds the Engine tool-name contract [A-Za-z0-9_-]{1,64}",
+                        "' exceeds the Engine tool-name contract [A-Za-z0-9_-]{1,128}",
                     param, "invalid_tool_name");
     }
     const auto [position, inserted] = identities.emplace(engine_name, identity);
@@ -943,11 +943,22 @@ void parse_reasoning(const Json& body, OpenAIResponsesPromptRequest& out) {
     static const std::unordered_set<std::string> allowed = {"effort", "context", "summary",
                                                             "generate_summary", "mode"};
     reject_nonnull_unknown_members(reasoning, allowed, "reasoning");
-    for (const char* key : {"context", "summary", "generate_summary", "mode"}) {
+    for (const char* key : {"context", "mode"}) {
         if (reasoning.contains(key) && !reasoning.at(key).is_null()) {
             bad_request("reasoning." + std::string(key) +
                             " changes reasoning input or output and is not supported",
                         "reasoning", "reasoning_option_not_supported");
+        }
+    }
+    // Accept the SDK summary preference and its deprecated alias. Output stays raw reasoning_text.
+    for (const char* key : {"summary", "generate_summary"}) {
+        if (!reasoning.contains(key) || reasoning.at(key).is_null()) { continue; }
+        const auto& summary = reasoning.at(key);
+        if (!summary.is_string() ||
+            (summary != "auto" && summary != "concise" && summary != "detailed")) {
+            bad_request("reasoning." + std::string(key) +
+                            " must be 'auto', 'concise', or 'detailed'",
+                        "reasoning");
         }
     }
     if (!reasoning.contains("effort") || reasoning.at("effort").is_null()) { return; }
@@ -1030,6 +1041,7 @@ void parse_truncation(const Json& body) {
 
 ParsedPromptFields parse_prompt_fields(const Json& body, const RequestLimits& limits) {
     ParsedPromptFields out;
+    out.prompt.generation.tool_name_max_length = kMaxOpenAIToolNameLength;
     if (!body.contains("model") || !body.at("model").is_string() ||
         body.at("model").get_ref<const std::string&>().empty()) {
         bad_request("missing required field: model", "model");
@@ -1206,10 +1218,14 @@ OpenAIResponsesCreateRequest parse_openai_responses_create_request(const Json& b
     }
     if (body.contains("include") && !body.at("include").is_null()) {
         if (!body.at("include").is_array()) { bad_request("include must be an array", "include"); }
-        if (!body.at("include").empty()) {
-            bad_request("the requested additional response fields have no available response "
-                        "representation",
-                        "include", "include_not_supported");
+        // Codex requests encrypted reasoning even with store=false. No ciphertext is synthesized.
+        for (const auto& field : body.at("include")) {
+            if (!field.is_string()) { bad_request("include entries must be strings", "include"); }
+            if (field != "reasoning.encrypted_content" &&
+                field != "message.input_image.image_url") {
+                bad_request("unsupported additional response field", "include",
+                            "include_not_supported");
+            }
         }
     }
     if (body.contains("stream_options") && !body.at("stream_options").is_null()) {
@@ -1230,7 +1246,7 @@ OpenAIResponsesCreateRequest parse_openai_responses_create_request(const Json& b
             bad_request("service_tier must be a string", "service_tier");
         }
         const std::string tier = body.at("service_tier").get<std::string>();
-        if (tier != "auto" && tier != "default") {
+        if (tier != "auto" && tier != "default" && tier != "priority" && tier != "flex") {
             bad_request("the requested service tier is not provided by this local server",
                         "service_tier", "service_tier_not_supported");
         }
